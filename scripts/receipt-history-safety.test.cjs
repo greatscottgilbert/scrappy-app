@@ -1,0 +1,10 @@
+const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm'), path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
+const start=source.indexOf('function receiptRecord('), end=source.indexOf('function exportData(',start);
+const {receiptRecord,receiptCsvCell}=vm.runInNewContext(source.slice(start,end)+';({receiptRecord,receiptCsvCell})');
+const base={yard:' A ',metal:'Copper',weight:'1',paid:'0',date:'2026-12-06',reference:'ref'};
+test('reference and zero payment retained',()=>{assert.equal(receiptRecord(base,'id').reference,'ref');assert.equal(receiptRecord(base,'id').paid,0)});
+for(const patch of [{date:'2026-02-30'},{weight:'Infinity'},{paid:''},{weight:'0'},{paid:'-1'},{yard:' '}])test('invalid '+JSON.stringify(patch),()=>assert.equal(receiptRecord({...base,...patch},'id'),null));
+test('valid leap date',()=>assert.ok(receiptRecord({...base,date:'2024-02-29'},'id')));
+for(const [value,expected] of [['=1+1',"\"'=1+1\""],['  @SUM(1)',"\"'  @SUM(1)\""],['a"b','"a""b"'],[-1,'"-1"'],['\tbad',"\"'\tbad\""]])test('CSV '+JSON.stringify(value),()=>assert.equal(receiptCsvCell(value),expected));
+test('append-only receipt form retains history',()=>{const form=source.slice(source.indexOf("$('form').onsubmit"),source.indexOf('function showPrices'));assert.ok(form.includes('[...prices,p]'));assert.ok(!form.includes('prices.filter'));});
