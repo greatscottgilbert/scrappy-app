@@ -1,0 +1,15 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const s=fs.readFileSync(path.join(__dirname,'..','app.js'),'utf8');
+const start=s.indexOf('function csvSafeCell('),end=s.indexOf('function exportData(',start);
+assert.ok(start>=0&&end>start);
+const {csvSafeCell,prepareReceipt}=new Function(s.slice(start,end)+';return {csvSafeCell,prepareReceipt}')();
+const old={yard:'Yard A',metal:'Copper',weight:2,paid:4,date:'2026-12-07',id:'old'};
+const valid={yard:' Yard A ',metal:'Copper',weight:'3',paid:'6',date:'2026-12-08',reference:' invoice 1 '};
+test('formula prefixes and whitespace are neutralized',()=>{for(const value of ['=1+1','  +1','-1','@SUM(1)','\tfoo','\rfoo','\nfoo','\uFEFF=1'])assert.equal(csvSafeCell(value)[1],"'")});
+test('numeric negative values are not changed',()=>assert.equal(csvSafeCell(-1),'"-1"'));
+test('CSV quotes and comma are escaped',()=>assert.equal(csvSafeCell('a,"b"'),'"a,""b"""'));
+test('older receipt never mutates previous array',()=>{const prior=[old];assert.ok(prepareReceipt(prior,{...valid,date:'2026-12-06'},'new').error);assert.deepEqual(prior,[old])});
+test('valid receipt preserves reference and leaves original immutable',()=>{const prior=[old];const r=prepareReceipt(prior,valid,'new');assert.equal(r.next.length,1);assert.equal(r.next[0].reference,'invoice 1');assert.equal(r.next[0].id,'new');assert.equal(prior[0].id,'old')});
+test('invalid numeric values rejected',()=>{for(const p of [{weight:'Infinity'},{paid:'Infinity'},{weight:'0'},{paid:'-1'},{paid:''},{weight:''}])assert.ok(prepareReceipt([old],{...valid,...p},'new').error)});
+test('unrelated records survive',()=>{const other={...old,yard:'Yard B'};const r=prepareReceipt([old,other],valid,'new');assert.deepEqual(r.next[0],other)});
+test('persistence occurs before clearing form and replacing state',()=>{const h=s.slice(s.indexOf("$('form').onsubmit="),s.indexOf('function showPrices()'));assert.ok(h.indexOf("save('scrappy-prices-v1',result.next)")<h.indexOf('prices=result.next'));assert.ok(h.indexOf('catch(err)')<h.indexOf('e.target.reset()'))});
