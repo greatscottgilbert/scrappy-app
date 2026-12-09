@@ -1,0 +1,5 @@
+'use strict';
+function csvCell(value){let s=String(value??"");if(/^[\s\uFEFF]*[=+\-@]/u.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
+function appendReceipt(rows, input, id){if(!Array.isArray(rows))throw Error("Invalid stored records");const yard=String(input.yard??"").trim(),metal=String(input.metal??"").trim(),date=String(input.date??"");const weight=Number(input.weight),paid=Number(input.paid);if(!yard||!metal||!String(input.weight??"").trim()||!String(input.paid??"").trim()||!Number.isFinite(weight)||weight<=0||!Number.isFinite(paid)||paid<0||!Number.isFinite(paid/weight))throw Error("Enter valid receipt values");if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw Error("Enter a valid receipt date");if(typeof id!=="string"||!id||rows.some(r=>r.id===id))throw Error("Invalid receipt ID");return [...rows,{yard,metal,weight,paid,date,id}];}
+const ScrappyReceipts={csvCell,appendReceipt};
+if(typeof module!=='undefined')module.exports=ScrappyReceipts;
