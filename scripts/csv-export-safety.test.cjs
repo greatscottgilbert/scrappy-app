@@ -1,0 +1,14 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const source = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+const marker = '\nconst $=';
+const boundary = source.indexOf(marker);
+assert.ok(boundary > 0, 'CSV helper boundary');
+const sandbox = {};
+vm.runInNewContext(source.slice(0,boundary), sandbox);
+const cases = [["=1+1","\"'=1+1\""],["+SUM(A1)","\"'+SUM(A1)\""],["-2","\"'-2\""],["@SUM(1)","\"'@SUM(1)\""],["  =1","\"'  =1\""],["\tplain","\"'\tplain\""],["\nfoo","\"'\nfoo\""],["﻿=1","\"'﻿=1\""],["＝1","\"'＝1\""],["North, Yard","\"North, Yard\""],["a\"b","\"a\"\"b\""],[12.5,"\"12.5\""],[null,"\"\""],["2026-12-10","\"2026-12-10\""],["ordinary text","\"ordinary text\""],["​@x","\"'​@x\""]];
+for (const [i, [value, expected]] of cases.entries()) test('CSV case '+i,()=>assert.equal(sandbox.csvSafeCell(value),expected));
+test('export uses tested helper',()=>assert.ok(source.includes('let quote=csvSafeCell')));
