@@ -1,0 +1,103 @@
+name: Android test APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['index.html', '*.js', 'data/**', '.github/workflows/android-test.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and verify test APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
+          JAR="$ANDROID_HOME/platforms/android-36/android.jar"
+          APK="$GITHUB_WORKSPACE/scrappy-app-test.apk"
+          mkdir -p "$RUNNER_TEMP/app"/{classes,dex,assets}
+          cp index.html "$RUNNER_TEMP/app/assets/"
+          cp *.js "$RUNNER_TEMP/app/assets/"
+          mkdir -p "$RUNNER_TEMP/app/assets/data"
+          find data -type f -name '*.json' -exec cp --parents {} "$RUNNER_TEMP/app/assets" \;
+          sed -i 's|<body>|<body><p>Offline preview · Demo and bundled data only. Live lookups unavailable.</p>|' "$RUNNER_TEMP/app/assets/index.html"
+          cd "$RUNNER_TEMP/app"
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ca.greatscott.preview.scrappyapp" android:versionCode="1" android:versionName="0.1-demo">
+          <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
+          <application android:label="Scrappy · Offline preview" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+          <activity android:name=".Main" android:exported="true" android:windowSoftInputMode="adjustResize"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+          </application></manifest>
+          XML
+          cat > Main.java <<'JAVA'
+          package ca.greatscott.preview.scrappyapp;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.*;
+          import java.io.*;
+          public final class Main extends Activity {
+            private WebView web;
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              web = new WebView(this);
+              setContentView(web);
+              web.setOnApplyWindowInsetsListener((v,i)->{
+                v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
+                return i.consumeSystemWindowInsets();
+              });
+              WebSettings s=web.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setAllowFileAccess(false);
+              s.setAllowContentAccess(false);
+              s.setBlockNetworkLoads(true);
+              web.setWebViewClient(new WebViewClient(){
+                public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
+                public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                  android.net.Uri u=r.getUrl();
+                  String p=u.getPath();
+                  if("https".equals(u.getScheme()) && "appassets.androidplatform.net".equals(u.getAuthority()) && p!=null && p.matches("/[a-zA-Z0-9_./-]+") && !p.contains("..")){
+                    String mime=p.endsWith(".js")?"application/javascript":p.endsWith(".json")?"application/json":"text/html";
+                    try{return new WebResourceResponse(mime,"UTF-8",getAssets().open(p.substring(1)));}catch(IOException ex){}
+                  }
+                  return new WebResourceResponse("text/plain","UTF-8",404,"Unavailable",null,new ByteArrayInputStream(new byte[0]));
+                }
+              });
+              web.loadUrl("https://appassets.androidplatform.net/index.html");
+            }
+            protected void onDestroy(){web.destroy();super.onDestroy();}
+          }
+          JAVA
+          javac --release 8 -cp "$JAR" -d classes Main.java
+          d8 --min-api 29 --lib "$JAR" --output dex $(find classes -name '*.class')
+          aapt2 link -I "$JAR" --manifest AndroidManifest.xml -A assets -o base.apk
+          zip -jq base.apk dex/classes.dex
+          zipalign -f 4 base.apk aligned.apk
+          keytool -genkeypair -keystore demo.jks -alias debug -storepass android -keypass android -keyalg RSA -keysize 3072 -validity 365 -dname CN=AndroidTest
+          apksigner sign --ks demo.jks --ks-pass pass:android --out "$APK" aligned.apk
+          unzip -p "$APK" assets/index.html | cmp - assets/index.html
+          cd "$GITHUB_WORKSPACE"
+          apksigner verify --verbose "$APK"
+          zipalign -c 4 "$APK"
+          aapt2 dump badging "$APK" > badging.txt
+          grep '^launchable-activity:' badging.txt
+          sha256sum *-test.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scrappy-app-test
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            *-test.apk
+            SHA256SUMS.txt
+            badging.txt
